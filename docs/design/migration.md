@@ -66,7 +66,7 @@
 - Pillow 13 소스(`Resample.c`·`Reduce.c`)에 맞춘 것: `thumbnail`은 세로가 가로보다 두 배 넘게 줄면 세로 먼저, `reduce`는 f32 승수와 `>> 24`, 필터 계수는 `double` 나눗셈
 - 합성 정답 `tests/fixtures/image/`(실제 그림 아님, 다시 만들기 `sh scripts/gold.sh synth`). 실제 시트 비교는 `CHARACTER_SHEETS_DIR`(정답 `target/character-gold`, 커밋 안 함). 정답 float는 repr 문자열(serde_json 기본 실수 읽기가 마지막 한 비트를 틀림)
 
-측정(실제 시트 1024×1024, 개발 PC, 반복 3회 중 가장 빠른 시간, 힙은 할당량 최고치). 2번 서버 최대 RSS는 아직 안 잼:
+측정(실제 시트 1024×1024, 개발 PC, 반복 3회 중 가장 빠른 시간, 힙은 할당량 최고치). 2번 서버 결과는 표 아래:
 
 | 작업 | 러스트 시간(ms) | 러스트 힙(MB) | Python 시간(ms) | Python 힙(MB) |
 | --- | --- | --- | --- | --- |
@@ -74,6 +74,8 @@
 | place | 4.2 | 1.4 | 87.5 | 5.1 |
 | validate(MYPC0002~0005) | 113~119 | 22.5 | 653~770 | 95.8 |
 | render(착용 5개 전부) | 459.0 | 23.9 | 2351.7 | 97.6 |
+
+2026-11-24 2번 서버(Actions 빌드 `image_bench`, 서비스 기동 중 `free` available 542MB / 952MB): stand_front_cut 198.6ms, place 8.3ms, validate 428~471ms, render 1944.5ms(개발 PC의 약 4배), 힙은 개발 PC와 같음(18.0·1.4·22.5·23.9MB). 최대 RSS는 못 잼: 서버에 GNU time이 없어 `systemd-run --wait -p MemoryAccounting=yes`로 돌렸는데 `Memory peak: 8.5M`으로 힙 최고치(23.9MB)보다 작게 나와 믿을 수 없음. 힙 24MB 기준으로 1GB 안에 여유 충분
 
 ## M4 [A]에서 옮긴 것 (2026-11-16)
 
