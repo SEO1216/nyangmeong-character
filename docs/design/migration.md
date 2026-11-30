@@ -66,7 +66,7 @@
 - Pillow 13 소스(`Resample.c`·`Reduce.c`)에 맞춘 것: `thumbnail`은 세로가 가로보다 두 배 넘게 줄면 세로 먼저, `reduce`는 f32 승수와 `>> 24`, 필터 계수는 `double` 나눗셈
 - 합성 정답 `tests/fixtures/image/`(실제 그림 아님, 다시 만들기 `sh scripts/gold.sh synth`). 실제 시트 비교는 `CHARACTER_SHEETS_DIR`(정답 `target/character-gold`, 커밋 안 함). 정답 float는 repr 문자열(serde_json 기본 실수 읽기가 마지막 한 비트를 틀림)
 
-측정(실제 시트 1024×1024, 개발 PC, 반복 3회 중 가장 빠른 시간, 힙은 할당량 최고치). 2번 서버 최대 RSS는 아직 안 잼:
+측정(실제 시트 1024×1024, 개발 PC, 반복 3회 중 가장 빠른 시간, 힙은 할당량 최고치). 2번 서버 결과는 표 아래:
 
 | 작업 | 러스트 시간(ms) | 러스트 힙(MB) | Python 시간(ms) | Python 힙(MB) |
 | --- | --- | --- | --- | --- |
@@ -74,6 +74,8 @@
 | place | 4.2 | 1.4 | 87.5 | 5.1 |
 | validate(MYPC0002~0005) | 113~119 | 22.5 | 653~770 | 95.8 |
 | render(착용 5개 전부) | 459.0 | 23.9 | 2351.7 | 97.6 |
+
+2026-11-24 2번 서버(Actions 빌드 `image_bench`, 서비스 기동 중 `free` available 542MB / 952MB): stand_front_cut 198.6ms, place 8.3ms, validate 428~471ms, render 1944.5ms(개발 PC의 약 4배), 힙은 개발 PC와 같음(18.0·1.4·22.5·23.9MB). 최대 RSS는 못 잼: 서버에 GNU time이 없어 `systemd-run --wait -p MemoryAccounting=yes`로 돌렸는데 `Memory peak: 8.5M`으로 힙 최고치(23.9MB)보다 작게 나와 믿을 수 없음. 힙 24MB 기준으로 1GB 안에 여유 충분
 
 ## M4 [A]에서 옮긴 것 (2026-11-16)
 
@@ -133,6 +135,7 @@
 - 요청이 끊겼을 때(시험 안 함, hyper·uvicorn 동작에서 추정): axum은 연결이 끊기면 핸들러 future를 버린다. 전체 굽기는 일꾼이 따로 돌아 굽기·Java 보고는 끝까지 가고 응답만 안 간다(uvicorn은 핸들러를 끝까지 돈다). 미리보기·생성 경로는 응답 전에 끊기면 그 뒤 일(작업 생성 등)을 안 한다
 - OpenAI 429 사유 로그: 429가 마지막 오류로 돌아갈 때 본문의 `error.code`(예: `insufficient_quota`, 1~64자 영숫자·`_`·`-`·`.`만)를 `WARNING app.character.clients - OpenAI 429 사유: <code>` 한 줄로 더 남긴다(크레딧 부족 알림, 2026-11-18 결정). Python은 `RateLimitError`만 남긴다. 응답·Java 보고·OpenAI 요청 횟수는 같다
 - 생성 뒤 Java 실패 이유 로그: `캐릭터 성공 보고 실패`·`굽기 대상 조회 실패`, 관리자 무료 재생성의 `재생성 시작 실패`·`재생성 원본 사진 조회 실패`(2026-11-19 M12) 줄 끝에 `: <이유>`를 붙인다. Java 4xx는 `Java <상태>`(예: `Java 403`), 502(연결·5xx·응답 모양 다름)는 `EXTERNAL_API_ERROR`. 본문·쿠키·경로 숫자는 남기지 않는다(2026-11-19). Python은 traceback 마지막 줄에 `BackendError`·`AppError`만 남긴다. 응답·Java 요청·굽기 흐름은 같다
+- 일시 오류 굽기 실패 표시 안 함(2026-11-30 M14): 굽기 시도 중 나중에 다시 하면 될 OpenAI 오류(연결·시간 초과·401·403·404·409·429·5xx·그 밖의 상태·응답 모양 오류)가 있었고 끝내 못 구우면 `report_bake_failure`를 부르지 않고 건너뛴다(`WARNING … 굽기 실패 표시 안 함(외부 API 오류, 다음 굽기에서 다시)`). 크레딧 소진(429) 뒤 실패 표시로 [굽기] 대상에서 빠지던 문제(2026-11-30 2번 로그) 때문. 400·422·종류 코드·아이템 그림·검사 실패·Java 오류는 원본처럼 실패 표시. 묶음 전체가 이렇게 건너뛰면 원본과 같은 "하나도 처리되지 않음" 502. Python `_bake_one`·`_draw`는 원인과 관계없이 실패 표시한다 → ai 저장소에서 같은 수정 뒤 이 줄을 뺀다
 
 - 정수는 i64까지(Python은 무제한 → Java가 4xx)
 - `json.loads`의 UTF-16·NaN·Infinity 미지원

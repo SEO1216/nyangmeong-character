@@ -4,6 +4,7 @@
 답은 사례가 `{"images": [...], "chat": [...]}`로 순서대로 정해 준다. 다 쓰면 500.
   images 항목: {"status": 200, "file_b64": "<답으로 줄 PNG>"} 또는 {"status": 500, "headers": {...}, "delay": 초}
   chat 항목:   {"status": 200, "content": "<답 글>"} 또는 {"status": 500, ...}
+  200 항목에 "usage": {...}가 있으면 답에 그대로 싣는다(사용량 통지 토큰)
 
 사용: python contract/fake_openai.py [포트=18090]
 """
@@ -50,6 +51,8 @@ class Handler(BaseHTTPRequestHandler):
             payload = {"id": "x", "object": "chat.completion", "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": step.get("content")}}]}
         else:
             payload = step.get("body", {"error": {"message": "오류"}})
+        if status == 200 and kind and "usage" in step:
+            payload["usage"] = step["usage"]
         data = json.dumps(payload).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")

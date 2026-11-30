@@ -6,6 +6,8 @@
 //!   그 두 동작을 잠금 안에서 한 번에 함. 잠금은 `.await` 동안 잡지 않음
 //! - 차이: 일꾼 수는 잠금 안에서 세어 늘 `BAKE_CONCURRENCY` 이하. Python은 `_work`가 처음 돌 때 수를 올려,
 //!   같은 틈에 `drain`이 두 번 불리면 잠깐 넘을 수 있음(결과는 같음)
+//! - 차이: 시도 중 나중에 다시 하면 될 OpenAI 오류(`CharacterApiError::retry_later`, 429·5xx 등)가 있으면 실패 표시하지 않고
+//!   건너뜀(다음 [굽기]에서 다시 대상). 원본은 원인과 관계없이 실패 표시 (migration.md "알려진 차이")
 //! - 차이: 끊긴 요청의 대기자는 `future.done()` 확인 대신 `oneshot` 보내기 실패를 무시(결과 같음)
 //! - 일꾼은 `tokio::spawn`으로 띄움 : 기다리던 요청이 끊겨도 굽기는 이어짐(Python `create_task`와 같음)
 
@@ -251,7 +253,7 @@ pub async fn bake_one<C: CharacterClient, R: CharacterJobRepository>(
         },
     };
     let started = Instant::now();
-    let (worn, attempts) = draw(&task, &sheet, &pet_se_cd).await;
+    let (worn, attempts, retry_later) = draw(&task, &sheet, &pet_se_cd).await;
     logs::info(
         LOGGER,
         format!(
@@ -263,6 +265,18 @@ pub async fn bake_one<C: CharacterClient, R: CharacterJobRepository>(
             if worn.is_none() { "실패" } else { "성공" }
         ),
     );
+    if worn.is_none() && retry_later {
+        // 차이: 원본은 원인과 관계없이 실패 표시 (migration.md "알려진 차이")
+        // 크레딧 소진(429)·장애 뒤에도 다음 [굽기]에서 다시 대상이 되게 남겨 둠
+        logs::warning(
+            LOGGER,
+            format!(
+                "굽기 실패 표시 안 함(외부 API 오류, 다음 굽기에서 다시): {}, itemSn={}",
+                task.pixel_char_sn, task.item_sn
+            ),
+        );
+        return None;
+    }
     let reported = match &worn {
         None => task
             .repo
@@ -337,21 +351,25 @@ async fn mark_bake_failed<C, R: CharacterJobRepository>(
     }
 }
 
-/// 최대 `BAKE_ATTEMPTS`번 굽기 -> (구운 시트, 시도 횟수)
+/// 최대 `BAKE_ATTEMPTS`번 굽기 -> (구운 시트, 시도 횟수, 시도 중 나중에 다시 하면 될 오류가 있었는지)
 async fn draw<C: CharacterClient, R: CharacterJobRepository>(
     task: &BakeTask<C, R>,
     sheet: &Bytes,
     pet_se_cd: &str,
-) -> (Option<Vec<u8>>, u32) {
+) -> (Option<Vec<u8>>, u32, bool) {
+    let mut retry_later = false;
     for attempt in 1..=BAKE_ATTEMPTS {
         match service::bake_once(&*task.client, &*task.repo, sheet, pet_se_cd, &task.item).await {
-            Ok(worn) => return (Some(worn), attempt),
+            Ok(worn) => return (Some(worn), attempt, retry_later),
             // 큐 일꾼 유지 : 한 아이템 실패가 나머지 굽기를 막지 않게
-            Err(error) => logs::warning(
-                LOGGER,
-                format!("굽기 시도 실패: itemSn={}, {}", task.item_sn, error.name()),
-            ),
+            Err(error) => {
+                retry_later |= error.retry_later();
+                logs::warning(
+                    LOGGER,
+                    format!("굽기 시도 실패: itemSn={}, {}", task.item_sn, error.name()),
+                );
+            }
         }
     }
-    (None, BAKE_ATTEMPTS)
+    (None, BAKE_ATTEMPTS, retry_later)
 }

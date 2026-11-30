@@ -22,3 +22,4 @@ pub mod queue;
 pub mod repository;
 pub mod response;
 pub mod service;
+pub mod usage;
