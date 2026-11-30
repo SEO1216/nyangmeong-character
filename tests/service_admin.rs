@@ -34,7 +34,7 @@ struct FakeClient {
 
 impl CharacterClient for FakeClient {
     async fn generate(&self, _: CharacterRequest) -> Result<GeneratedCharacter, CharacterApiError> {
-        Err(CharacterApiError)
+        Err(CharacterApiError::FINAL)
     }
 
     async fn bake(
@@ -50,17 +50,17 @@ impl CharacterClient for FakeClient {
             item.bake_hint.clone(),
             item_image.is_some(),
         ));
-        self.worn.clone().ok_or(CharacterApiError)
+        self.worn.clone().ok_or(CharacterApiError::FINAL)
     }
 
     async fn describe_item(&self, _: &[u8], _: &str, _: &str) -> Result<String, CharacterApiError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        self.hint.clone().ok_or(CharacterApiError)
+        self.hint.clone().ok_or(CharacterApiError::FINAL)
     }
 
     async fn draw_item(&self, _: &[u8], _: &str, _: &str) -> Result<Vec<u8>, CharacterApiError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        self.drawn.clone().ok_or(CharacterApiError)
+        self.drawn.clone().ok_or(CharacterApiError::FINAL)
     }
 }
 

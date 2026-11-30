@@ -397,3 +397,108 @@ async fn batch_failures() {
         }
     );
 }
+
+// 일시 오류(`CharacterApiError::retry_later`, 429·5xx 등)는 실패 표시하지 않음 : 다음 [굽기]에서 다시 대상
+
+#[tokio::test]
+async fn retry_later_error_twice_is_not_reported_failed() {
+    let client = FakeClient {
+        retry_later: sns([2]),
+        ..FakeClient::default()
+    };
+
+    let (client, repo) = run(client, FakeRepo::with_items(three_items())).await;
+
+    assert_eq!(client.count(2), 2);
+    let saved = repo.saved(1);
+    assert!(saved.failed_items.is_empty());
+    assert_eq!(sns(saved.item_sheets.into_keys()), sns([1, 3]));
+}
+
+#[tokio::test]
+async fn retry_later_error_then_success_is_saved() {
+    let client = FakeClient {
+        retry_later_once: sns([2]),
+        ..FakeClient::default()
+    };
+
+    let (client, repo) = run(client, FakeRepo::with_items(three_items())).await;
+
+    assert_eq!(client.count(2), 2);
+    let saved = repo.saved(1);
+    assert!(saved.failed_items.is_empty());
+    assert_eq!(sns(saved.item_sheets.into_keys()), sns([1, 2, 3]));
+}
+
+#[tokio::test]
+async fn empty_layer_twice_is_still_reported_failed() {
+    let client = FakeClient {
+        empty: sns([2]),
+        ..FakeClient::default()
+    };
+
+    let (client, repo) = run(client, FakeRepo::with_items(three_items())).await;
+
+    assert_eq!(client.count(2), 2);
+    let saved = repo.saved(1);
+    assert_eq!(saved.failed_items, sns([2]));
+    assert_eq!(sns(saved.item_sheets.into_keys()), sns([1, 3]));
+}
+
+#[tokio::test]
+async fn final_api_error_twice_is_still_reported_failed() {
+    // 400·422·KeyError 등 다시 해도 같은 오류(`CharacterApiError::FINAL`) : 분류는 clients.rs 단위 테스트
+    let client = FakeClient {
+        fail: sns([2]),
+        ..FakeClient::default()
+    };
+
+    let (_, repo) = run(client, FakeRepo::with_items(three_items())).await;
+
+    assert_eq!(repo.saved(1).failed_items, sns([2]));
+}
+
+#[tokio::test]
+async fn batch_of_only_retry_later_errors_is_502_without_failure_marks() {
+    let repo = FakeRepo::with_items(vec![item(9, "MYPC0004")]);
+    repo.insert(SavedJob::with_sheet(1));
+    repo.insert(SavedJob::with_sheet(2));
+    let client = FakeClient {
+        retry_later: sns([9]),
+        ..FakeClient::default()
+    };
+
+    let (result, repo) = batch(Some(client), repo, 9).await;
+
+    assert_eq!(
+        app_error(result.unwrap_err()),
+        (502, "EXTERNAL_API_ERROR".into())
+    );
+    assert!(repo.saved(1).failed_items.is_empty());
+    assert!(repo.saved(2).failed_items.is_empty());
+}
+
+#[tokio::test]
+async fn batch_with_one_retry_later_character_is_not_last() {
+    let repo = FakeRepo::with_items(vec![item(9, "MYPC0004")]);
+    repo.insert(SavedJob::with_sheet(1));
+    let mut cat = SavedJob::new(job(2, "PETC0002"), 3);
+    cat.sheet = bare();
+    cat.layout = Some(LAYOUT);
+    repo.insert(cat);
+    let client = FakeClient {
+        retry_later_pet: Some("PETC0002"),
+        ..FakeClient::default()
+    };
+
+    let (result, repo) = batch(Some(client), repo, 9).await;
+
+    let result = result.unwrap();
+    assert_eq!(
+        (result.baked_cnt, result.failed_cnt, result.last),
+        (1, 0, false)
+    );
+    assert!(repo.saved(1).item_sheets.contains_key(&9));
+    let cat = repo.saved(2);
+    assert!(cat.item_sheets.is_empty() && cat.failed_items.is_empty());
+}

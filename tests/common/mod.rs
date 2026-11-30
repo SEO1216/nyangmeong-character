@@ -400,6 +400,14 @@ pub struct FakeClient {
     /// 첫 굽기만 맨몸 그대로(빈 레이어)
     pub flaky: HashSet<i64>,
     pub error: AtomicBool,
+    /// 굽기마다 맨몸 그대로(빈 레이어, 검사 실패)
+    pub empty: HashSet<i64>,
+    /// 굽기마다 나중에 다시 하면 될 오류(429 등)를 내는 아이템
+    pub retry_later: HashSet<i64>,
+    /// 첫 굽기만 나중에 다시 하면 될 오류를 내는 아이템
+    pub retry_later_once: HashSet<i64>,
+    /// 굽기마다 나중에 다시 하면 될 오류를 내는 반려동물 종류(캐릭터별로 다르게)
+    pub retry_later_pet: Option<&'static str>,
     /// 굽기에 들어온 아이템 번호(순서대로)
     pub calls: Mutex<Vec<i64>>,
     /// 굽기에 들어온 (맨몸 입력, 아이템 그림)
@@ -422,6 +430,10 @@ impl Default for FakeClient {
             fail: HashSet::new(),
             flaky: HashSet::new(),
             error: AtomicBool::new(false),
+            empty: HashSet::new(),
+            retry_later: HashSet::new(),
+            retry_later_once: HashSet::new(),
+            retry_later_pet: None,
             calls: Mutex::default(),
             received: Mutex::default(),
             gate: None,
@@ -456,14 +468,14 @@ impl CharacterClient for FakeClient {
         self.generate_calls.lock().unwrap().push(request);
         match &self.generated {
             Generated::Ok(character) => Ok(character.clone()),
-            Generated::Fail => Err(CharacterApiError),
+            Generated::Fail => Err(CharacterApiError::FINAL),
         }
     }
 
     async fn bake(
         &self,
         sheet: &[u8],
-        _pet_se_cd: &str,
+        pet_se_cd: &str,
         item: &BakeItem,
         item_image: Option<&[u8]>,
     ) -> Result<Vec<u8>, CharacterApiError> {
@@ -483,20 +495,26 @@ impl CharacterClient for FakeClient {
             (sheet.to_vec(), item_image.map(<[u8]>::to_vec)),
         );
         if self.error.load(Ordering::SeqCst) || self.fail.contains(&item.item_sn) {
-            return Err(CharacterApiError);
+            return Err(CharacterApiError::FINAL);
         }
-        if first && self.flaky.contains(&item.item_sn) {
+        if self.retry_later.contains(&item.item_sn)
+            || (first && self.retry_later_once.contains(&item.item_sn))
+            || self.retry_later_pet == Some(pet_se_cd)
+        {
+            return Err(CharacterApiError::RETRY_LATER);
+        }
+        if self.empty.contains(&item.item_sn) || (first && self.flaky.contains(&item.item_sn)) {
             return Ok(bare().to_vec());
         }
         Ok(worn(&item.regn_cd))
     }
 
     async fn describe_item(&self, _: &[u8], _: &str, _: &str) -> Result<String, CharacterApiError> {
-        Err(CharacterApiError)
+        Err(CharacterApiError::FINAL)
     }
 
     async fn draw_item(&self, _: &[u8], _: &str, _: &str) -> Result<Vec<u8>, CharacterApiError> {
-        Err(CharacterApiError)
+        Err(CharacterApiError::FINAL)
     }
 }
 

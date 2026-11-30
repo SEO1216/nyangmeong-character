@@ -41,8 +41,18 @@ pub async fn heavy<T: Send + 'static>(
 }
 
 /// 외부 이미지 생성 API 오류
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CharacterApiError;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CharacterApiError {
+    /// 나중에 다시 하면 될 수 있음(429·5xx·연결·키·응답 모양 등) : 굽기 큐가 실패 표시 대신 건너뜀
+    /// 굽기 밖(생성·초안·픽셀 그림)에서는 보지 않음
+    pub retry_later: bool,
+}
+
+impl CharacterApiError {
+    /// 다시 해도 같은 결과(400·422·계산 오류 등)
+    pub const FINAL: Self = Self { retry_later: false };
+    pub const RETRY_LATER: Self = Self { retry_later: true };
+}
 
 impl std::fmt::Display for CharacterApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -99,6 +109,11 @@ pub trait CharacterClient: Send + Sync {
 }
 
 /// SDK 예외 이름(로그용) : `type(exc).__name__`
+/// 다시 해도 같은 요청이면 같은 결과인 오류(400 내용 거부·요청 틀림, 422)만 제외
+fn retry_later(error: &SdkError) -> bool {
+    !matches!(error, SdkError::Status(400 | 422))
+}
+
 fn error_name(error: &SdkError) -> &'static str {
     match error {
         SdkError::Timeout => "APITimeoutError",
@@ -391,7 +406,7 @@ impl CharacterClient for OpenAiClient {
             Err(name) => {
                 // 예외 본문 제외 : 요청 번호·내부 경로 포함 가능
                 logs::error(LOGGER, format!("캐릭터 생성 실패: {name}"));
-                return Err(CharacterApiError);
+                return Err(CharacterApiError::FINAL);
             }
         };
         let Some(placement) = rendered.placement else {
@@ -410,7 +425,7 @@ impl CharacterClient for OpenAiClient {
         let layout = placement.layout();
         let image = heavy(move || pil::encode_png(&placement.image))
             .await
-            .map_err(|_| CharacterApiError)?;
+            .map_err(|_| CharacterApiError::FINAL)?;
         Ok(GeneratedCharacter {
             image,
             sheet: rendered.sheet,
@@ -425,8 +440,9 @@ impl CharacterClient for OpenAiClient {
         item: &BakeItem,
         item_image: Option<&[u8]>,
     ) -> Result<Vec<u8>, CharacterApiError> {
+        // (예외 이름, 나중에 다시 하면 될 수 있음) : OpenAI 밖 오류(종류 코드·아이템 그림·계산)는 다시 해도 같음
         let attempt = async {
-            let species = engine::species_of(pet_se_cd).ok_or("KeyError")?;
+            let species = engine::species_of(pet_se_cd).ok_or(("KeyError", false))?;
             let prompt = engine::build_wear_prompt(species, item, item_image.is_some());
             let mut images = vec![("character.png", sheet.to_vec())];
             if let Some(item_image) = item_image {
@@ -434,20 +450,20 @@ impl CharacterClient for OpenAiClient {
                 let raw = item_image.to_vec();
                 let reference = heavy(move || engine::normalize_item_image(&raw))
                     .await
-                    .map_err(|_| "RuntimeError")?
-                    .map_err(|e| engine::error_name(&e))?;
+                    .map_err(|_| ("RuntimeError", false))?
+                    .map_err(|e| (engine::error_name(&e), false))?;
                 images.push(("item.png", reference));
             }
             self.images_edit(&prompt, &images)
                 .await
-                .map_err(|e| error_name(&e))
+                .map_err(|e| (error_name(&e), retry_later(&e)))
         };
-        attempt.await.map_err(|name| {
+        attempt.await.map_err(|(name, retry_later)| {
             logs::error(
                 LOGGER,
                 format!("아이템 굽기 실패: itemSn={}, {name}", item.item_sn),
             );
-            CharacterApiError
+            CharacterApiError { retry_later }
         })
     }
 
@@ -473,11 +489,11 @@ impl CharacterClient for OpenAiClient {
         match attempt.await {
             Err(name) => {
                 logs::error(LOGGER, format!("굽기 지시 초안 실패: {name}"));
-                Err(CharacterApiError)
+                Err(CharacterApiError::FINAL)
             }
             Ok(None) => {
                 logs::error(LOGGER, "굽기 지시 초안 실패: 빈 답 또는 길이 초과");
-                Err(CharacterApiError)
+                Err(CharacterApiError::FINAL)
             }
             Ok(Some(hint)) => Ok(hint),
         }
@@ -509,7 +525,7 @@ impl CharacterClient for OpenAiClient {
         };
         attempt.await.map_err(|name| {
             logs::error(LOGGER, format!("픽셀 아이템 그림 생성 실패: {name}"));
-            CharacterApiError
+            CharacterApiError::FINAL
         })
     }
 }
@@ -518,6 +534,51 @@ impl CharacterClient for OpenAiClient {
 mod tests {
     use super::*;
     use reqwest::header::{HeaderMap, HeaderValue};
+
+    #[tokio::test]
+    async fn bake_with_unknown_pet_is_final() {
+        // 종류 코드를 모르면(KeyError) 요청 전에 실패 : 다시 해도 같음
+        let client = OpenAiClient {
+            http: reqwest::Client::new(),
+            base_url: "http://127.0.0.1:9".into(),
+            key: "test".into(),
+            image_model: "m".into(),
+            vision_model: "m".into(),
+        };
+        let item = BakeItem {
+            item_sn: 1,
+            regn_cd: "MYPC0004".into(),
+            bake_hint: Some("a".into()),
+            by_image: false,
+        };
+        let error = client.bake(b"", "PETC9999", &item, None).await.unwrap_err();
+        assert_eq!(error, CharacterApiError::FINAL);
+    }
+
+    #[test]
+    fn only_400_and_422_are_final_for_bake() {
+        for error in [
+            SdkError::Timeout,
+            SdkError::Connection,
+            SdkError::Status(401),
+            SdkError::Status(403),
+            SdkError::Status(404),
+            SdkError::Status(409),
+            SdkError::Status(429),
+            SdkError::Status(500),
+            SdkError::Status(503),
+            SdkError::Status(418),
+            SdkError::Shape("JSONDecodeError"),
+            SdkError::Shape("IndexError"),
+            SdkError::Shape("TypeError"),
+            SdkError::Shape("Error"),
+        ] {
+            assert!(retry_later(&error), "{error:?}");
+        }
+        for error in [SdkError::Status(400), SdkError::Status(422)] {
+            assert!(!retry_later(&error), "{error:?}");
+        }
+    }
 
     #[test]
     fn retry_after_follows_the_sdk_rules() {

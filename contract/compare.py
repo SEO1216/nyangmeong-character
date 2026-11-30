@@ -431,7 +431,8 @@ SCENARIOS += [
         "bake 굽기 실패는 실패 표시",
         bake(),
         java=baked_sheets([]) | {"routes": [bake_items((9, "MYPC0004")), route("GET", r".*/bake-targets", data={"pixelCharSns": [1], "last": True})]},
-        openai={"images": [ERR500] * 4},
+        # 400 : 다시 해도 같은 오류라 실패 표시 (500·429 등은 러스트가 건너뜀, migration.md "알려진 차이")
+        openai={"images": [{"status": 400}] * 4},
     ),
     scenario(
         "bake 시트 파일 없음은 실패 표시",
