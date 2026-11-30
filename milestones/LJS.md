@@ -101,7 +101,7 @@
 - 연결 남음: 2번 화면 — 크레딧 소진·429 때 [굽기] 502·`굽기 실패 표시 안 함` 로그·`BAKE_FAIL_YN='Y'` 새 행 0, 충전 뒤 다시 구워짐 (다음 크레딧 소진 때, LJS)
 - 연결 남음: 원본 `app/character/service.py` `_bake_one`·`_draw` 같은 수정 뒤 `migration.md` "알려진 차이" M14 줄 빼기 (nyangmeong-ai에서 /start)
 
-## M15 외부 AI API 사용량 통지 (POST /internal/ai/external-api-calls) — 대기
+## M15 외부 AI API 사용량 통지 (POST /internal/ai/external-api-calls) — 끝
 - 기능: OpenAI 호출마다 Java에 사용량 통지(SCR-ADM-112), 원본 `e4d2df6`
 - 원본: `nyangmeong-ai` `app/core/usage.py`와 그것을 부르는 곳(character 경로가 통지를 보내는 이유 확인부터)
 - 완료 조건: 명령: 기본 `sh scripts/check.sh`(`AI_REF` 없이) 종료 코드 0 / 화면: 로컬 Java로 굽기·생성 뒤 사용량 행 생김

@@ -46,6 +46,19 @@ def java_error(status: int, message: str, code: str, path: str) -> bytes:
     return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
 
 
+USAGE_PATH = "/internal/ai/external-api-calls"
+
+
+def usage_masked(record: dict) -> dict:
+    """사용량 통지 rspnsMs는 걸린 시간이라 매번 다름 : 0 이상 정수면 "<ms>"로 (아니면 그대로 남겨 다름으로 보임)"""
+    data = record.get("json")
+    if record["path"] == USAGE_PATH and isinstance(data, dict):
+        ms = data.get("rspnsMs")
+        if type(ms) is int and ms >= 0:
+            data["rspnsMs"] = "<ms>"
+    return record
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args: object) -> None:
         pass
@@ -89,7 +102,7 @@ class Handler(BaseHTTPRequestHandler):
         body = fakelib.read_body(self)
         if fakelib.serve_control(self, RECORDER, body):
             return
-        RECORDER.log.append(fakelib.record_of(self, body))
+        RECORDER.log.append(usage_masked(fakelib.record_of(self, body)))
         if self.serve_route(self.path.split("?")[0]):
             return
         envelope = {"timestamp": "t", "status": "success", "httpCode": 200, "message": "ok", "data": {"pixelCharSn": 77}}

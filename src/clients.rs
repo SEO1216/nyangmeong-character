@@ -7,7 +7,8 @@
 //!   결과는 같고 동시에 도는 수만 다름(2번 서버는 RAM 1GB)
 
 use std::future::Future;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -20,6 +21,7 @@ use crate::config::Settings;
 use crate::engine::{self, BakeItem, Eyes};
 use crate::logs;
 use crate::pil;
+use crate::usage::{self, CallError, ExternalApi, UsageReporter};
 
 const LOGGER: &str = "app.character.clients";
 const IMAGE_SIZE: &str = "1024x1024";
@@ -27,6 +29,8 @@ const IMAGE_QUALITY: &str = "medium";
 /// 큰 이미지 계산(1024 시트 분할·정규화 등)을 동시에 돌리는 수 : 2번 서버는 vCPU 2개·RAM 1GB, 한 번에 힙 약 25MB
 pub const HEAVY_CONCURRENCY: usize = 2;
 const MAX_RETRIES: u32 = 1;
+/// 사용량 통지 종류 : 캐릭터의 OpenAI 호출 전부 (FN-ADM-112-01)
+const USAGE_API: ExternalApi = ExternalApi::Character;
 
 static HEAVY: Semaphore = Semaphore::const_new(HEAVY_CONCURRENCY);
 
@@ -140,12 +144,15 @@ enum SdkError {
     Shape(&'static str),
 }
 
+#[derive(Clone)]
 pub struct OpenAiClient {
     http: reqwest::Client,
     base_url: String,
     key: String,
     image_model: String,
     vision_model: String,
+    /// 호출마다 한 건 통지 : 요청마다 그 요청의 쿠키로 만든 통지기(`with_usage`)
+    usage: Arc<dyn UsageReporter>,
 }
 
 impl OpenAiClient {
@@ -166,7 +173,27 @@ impl OpenAiClient {
             key: settings.openai_api_key.clone(),
             image_model: settings.character_image_model.clone(),
             vision_model: settings.character_vision_model.clone(),
+            usage: usage::no_usage(),
         })
+    }
+
+    /// `get_character_client(settings, usage)` : 같은 HTTP 클라이언트를 쓰고 통지기만 바꾼 복제본
+    pub fn with_usage(&self, usage: Arc<dyn UsageReporter>) -> Self {
+        Self {
+            usage,
+            ..self.clone()
+        }
+    }
+
+    /// `errored` : 예외로 끝난 호출 한 건
+    fn record_error(&self, started: Instant, error: &SdkError) {
+        let kind = match error {
+            SdkError::Timeout => CallError::Timeout,
+            SdkError::Status(status) => CallError::Status(*status),
+            SdkError::Connection => CallError::Api,
+            SdkError::Shape(name) => CallError::Other(name),
+        };
+        self.usage.record(usage::errored(USAGE_API, started, kind));
     }
 
     /// SDK `_request` : 같은 요청을 `MAX_RETRIES`번 더 보낼 수 있음
@@ -213,13 +240,15 @@ impl OpenAiClient {
         }
     }
 
-    /// `images.edit` : 그림들을 `image[]`로, 순서 그대로 (첫째가 화풍 기준, 마지막이 사진 등)
+    /// `_edit_image` : `images.edit` 한 번 = 통지 한 건, 그림 없는 응답은 실패
+    /// 그림들을 `image[]`로, 순서 그대로 (첫째가 화풍 기준, 마지막이 사진 등)
     async fn images_edit(
         &self,
         prompt: &str,
         images: &[(&'static str, Vec<u8>)],
     ) -> Result<Vec<u8>, SdkError> {
-        let value = self
+        let started = Instant::now();
+        let response = self
             .post("/images/edits", |b| {
                 // 보내는 순서도 SDK와 같게 : prompt, model, n, quality, size, 그림들
                 let mut form = Form::new()
@@ -237,16 +266,35 @@ impl OpenAiClient {
                 }
                 b.multipart(form)
             })
-            .await?;
-        // base64.b64decode(response.data[0].b64_json)
-        let first = match value.get("data") {
-            Some(Value::Array(items)) => items.first().ok_or(SdkError::Shape("IndexError"))?,
-            _ => return Err(SdkError::Shape("TypeError")),
+            .await;
+        let value = response.inspect_err(|e| self.record_error(started, e))?;
+        let usage_value = value.get("usage");
+        // data = response.data or [], encoded = data[0].b64_json if data else None
+        let encoded = match value.get("data") {
+            Some(Value::Array(items)) => items.first().and_then(|first| first.get("b64_json")),
+            _ => None,
         };
-        let encoded = first
-            .get("b64_json")
-            .and_then(Value::as_str)
-            .ok_or(SdkError::Shape("TypeError"))?;
+        let encoded = match encoded {
+            Some(Value::String(text)) if !text.is_empty() => text.as_str(),
+            // 그 밖의 참인 값 : b64decode가 받지 못함
+            Some(other) if truthy(other) => {
+                self.usage
+                    .record(usage::succeeded(USAGE_API, started, usage_value));
+                return Err(SdkError::Shape("TypeError"));
+            }
+            _ => {
+                self.usage.record(usage::failed(
+                    USAGE_API,
+                    started,
+                    "invalid_output",
+                    usage_value,
+                ));
+                // CharacterApiError("그림 없는 응답")
+                return Err(SdkError::Shape("CharacterApiError"));
+            }
+        };
+        self.usage
+            .record(usage::succeeded(USAGE_API, started, usage_value));
         let cleaned: String = encoded
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='))
@@ -256,8 +304,13 @@ impl OpenAiClient {
             .map_err(|_| SdkError::Shape("Error"))
     }
 
-    /// `chat.completions.create` : 글 + 그림 한 장 -> 답 글
-    async fn vision(&self, question: &str, png: &[u8]) -> Result<String, SdkError> {
+    /// `_ask_vision` : 글 + 그림 한 장 채팅 한 번 = 통지 한 건, 못 쓰는 답(`usable` 거짓)은 실패
+    async fn vision(
+        &self,
+        question: &str,
+        png: &[u8],
+        usable: impl Fn(&str) -> bool,
+    ) -> Result<String, SdkError> {
         let uri = format!("data:image/png;base64,{}", STANDARD.encode(png));
         let body = json!({
             "model": self.vision_model,
@@ -269,20 +322,35 @@ impl OpenAiClient {
                 ],
             }],
         });
-        let value = self.post("/chat/completions", |b| b.json(&body)).await?;
-        let message = value
-            .pointer("/choices/0/message")
-            .ok_or(SdkError::Shape("IndexError"))?;
-        Ok(message
+        let started = Instant::now();
+        let response = self.post("/chat/completions", |b| b.json(&body)).await;
+        let value = response.inspect_err(|e| self.record_error(started, e))?;
+        let Some(message) = value.pointer("/choices/0/message") else {
+            let error = SdkError::Shape("IndexError");
+            self.record_error(started, &error);
+            return Err(error);
+        };
+        let answer = message
             .get("content")
             .and_then(Value::as_str)
             .unwrap_or("")
-            .to_owned())
+            .to_owned();
+        let usage_value = value.get("usage");
+        let call = if usable(&answer) {
+            usage::succeeded(USAGE_API, started, usage_value)
+        } else {
+            usage::failed(USAGE_API, started, "invalid_output", usage_value)
+        };
+        self.usage.record(call);
+        Ok(answer)
     }
 
     /// `_detect_eyes` : 눈 판별 때문에 생성을 실패시키지 않음
     async fn detect_eyes(&self, photo: &[u8], species: &str) -> Eyes {
-        match self.vision(&engine::eye_question(species), photo).await {
+        match self
+            .vision(&engine::eye_question(species), photo, |_| true)
+            .await
+        {
             Ok(answer) => engine::parse_eyes(&answer),
             Err(error) => {
                 logs::warning(
@@ -328,6 +396,18 @@ impl OpenAiClient {
         .await
         .map_err(|_| "RuntimeError")??;
         Ok(Rendered { sheet, placement })
+    }
+}
+
+/// Python 참·거짓 : null·false·0·빈 글·빈 목록은 거짓
+fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
     }
 }
 
@@ -481,7 +561,11 @@ impl CharacterClient for OpenAiClient {
                 .map_err(|_| "RuntimeError")?
                 .map_err(|e| engine::error_name(&e))?;
             let answer = self
-                .vision(&engine::item_hint_question(regn_cd, item_nm), &png)
+                .vision(
+                    &engine::item_hint_question(regn_cd, item_nm),
+                    &png,
+                    |text| engine::parse_bake_hint(text).is_some(),
+                )
                 .await
                 .map_err(|e| error_name(&e))?;
             Ok::<_, &'static str>(engine::parse_bake_hint(&answer))
@@ -544,6 +628,7 @@ mod tests {
             key: "test".into(),
             image_model: "m".into(),
             vision_model: "m".into(),
+            usage: usage::no_usage(),
         };
         let item = BakeItem {
             item_sn: 1,

@@ -7,6 +7,7 @@ use crate::config::Settings;
 use crate::error::{self, ApiError};
 use crate::logs;
 use crate::response::json_response;
+use crate::usage::JavaUsageReporter;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Request, State};
@@ -105,7 +106,14 @@ async fn dispatch(State(state): State<AppState>, request: Request) -> Response {
     let matched = character::match_path(&path).expect("methods_for에서 확인");
     let ctx = Ctx {
         backend: &state.backend,
-        client: state.client.clone(),
+        // `get_character_client(settings, usage)` : 요청마다 그 요청의 쿠키로 통지(굽기 큐도 이 클라이언트로)
+        client: state.client.as_ref().map(|client| {
+            let usage = JavaUsageReporter::new(
+                state.backend.clone(),
+                parts.headers.get(header::COOKIE).cloned(),
+            );
+            Arc::new(client.with_usage(Arc::new(usage)))
+        }),
         queue: &state.queue,
         method: &parts.method,
         headers: &parts.headers,
