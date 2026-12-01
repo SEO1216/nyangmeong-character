@@ -68,6 +68,11 @@ impl Backend {
         }
     }
 
+    /// 주소가 비면 호출하지 않음(`usage` 통지 등)
+    pub fn has_base_url(&self) -> bool {
+        !self.base_url.trim_end_matches('/').is_empty()
+    }
+
     fn client(&self, timeout_sec: f64) -> reqwest::Client {
         let mut clients = self.clients.lock().expect("clients 잠금");
         clients

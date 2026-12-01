@@ -81,7 +81,7 @@ pub async fn describe_item<C: CharacterClient>(
     client
         .describe_item(image, regn_cd, item_nm)
         .await
-        .map_err(|CharacterApiError| external_error().into())
+        .map_err(|_: CharacterApiError| external_error().into())
 }
 
 /// FN-ADM-070-02 : 실사 아이템 사진 -> 투명 배경 픽셀 아이템 그림 (상점 이미지, 저장 안 함)
@@ -104,7 +104,7 @@ pub async fn draw_item<C: CharacterClient>(
     let drawn = client
         .draw_item(image, regn_cd, item_nm)
         .await
-        .map_err(|CharacterApiError| item_image_error())?;
+        .map_err(|_: CharacterApiError| item_image_error())?;
     // ItemImageError·OSError(PIL이 그림으로 못 읽음)·ValueError는 502, 그 밖의 예외는 그대로 올라감
     let cut = heavy(move || engine::cut_item(&drawn)).await;
     match cut {
@@ -146,6 +146,11 @@ impl BakeError {
             Self::Backend(_) => "AppError",
             Self::Panic => "RuntimeError",
         }
+    }
+
+    /// 나중에 다시 하면 될 수 있는 OpenAI 오류(429·5xx 등) : 굽기 큐가 실패 표시하지 않음
+    pub fn retry_later(&self) -> bool {
+        matches!(self, Self::Api(error) if error.retry_later)
     }
 }
 
@@ -371,7 +376,7 @@ pub async fn generate_and_report<C, R>(
     };
     let character = match client.generate(request).await {
         Ok(character) => character,
-        Err(CharacterApiError) => {
+        Err(CharacterApiError { .. }) => {
             report_failure(&*repo, &job, CharacterFailure::ApiError).await;
             return;
         }

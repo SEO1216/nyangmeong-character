@@ -86,3 +86,22 @@
 - 완료 조건: 명령: `sh scripts/check.sh`(이유 단위·통합 테스트) / 화면: 로컬 Java + `cargo run`으로 ① 관리자 202 ② 로그 순서 ③ Java 작업 완료·이미지 바뀜 ④ 재호출 202·`재생성 시작 실패: …: Java 409`만 ⑤ 회원 403 `FORBIDDEN`
 - 결과: 검증 1회차(사람 확인만 남음), 대조 그대로 통과, 사람 확인(2026-11-19, 작업 822 생성·굽기까지, 820 재호출 `Java 409`, 회원 403). 시드 캐릭터는 원본 파일이 없어 original-photo 404
 - 연결 남음: 로컬 시험 데이터 정리 — 문의 235·237·238, 작업 810·820·821·822, 캐릭터 621·600·625 (백엔드에서 /start). 확인 결과 답장은 2026-11-19 ai 세션에 보냄
+
+## M13 리팩토링 (AGENTS.md 모듈 구조·handle 값 검증 한 번·테스트 도우미 모으기) — 끝
+- 기능: `AGENTS.md` 모듈 구조에 `queue.rs` 추가·`service.rs` 설명 고침, `src/character.rs` `handle`이 검증한 값을 경로별 enum으로 넘겨 다시 꺼내지 않게, `tests/`에 복사된 도우미(`app_error`·`fixture`·`error_lines`·`info`·`PHOTO`·`regen_repo`·`regenerate`)를 `tests/common/mod.rs`로
+- 원본: Python 코드를 옮기는 일이 아님(동작 변화 없음). 검증 순서의 기준은 `nyangmeong-ai` `app/character/router.py` 그대로
+- 완료 조건: 명령: `sh scripts/check.sh`(대조 사례 수·`cargo test` 테스트 수가 전과 같음), `src/character.rs`에 `값 검증을 통과함` 0곳 / 화면: 없음(8개 경로 응답은 대조 테스트가 Python과 비교)
+- 결과: 검증 통과(첫 검증은 `AGENTS.md`에 `lib.rs`가 없어 실패, 한 줄 넣고 다시 검증), 대조 그대로 통과, 사람 확인(2026-11-20)
+
+## M14 일시 오류 굽기 실패 표시 안 함 (OpenAI 429·5xx면 건너뜀) — 끝
+- 기능: `src/queue.rs` `bake_one`·`draw` — 굽기 시도 중 `CharacterApiError`가 있으면 `report_bake_failure`를 부르지 않고 건너뜀(다음 [굽기]에서 다시 대상), 실패 표시는 다시 해도 같은 결과일 때(맨몸 시트 `FILE_NOT_FOUND`·검사 실패)만
+- 원본: `nyangmeong-ai` `app/character/service.py:_bake_one`·`_draw`(원본도 같은 버그 → 원본 수정은 ai 저장소에서, 그때까지 `migration.md` "알려진 차이")
+- 완료 조건: 명령: `sh scripts/check.sh`(`tests/bake_queue.rs` 새 테스트) / 화면: 2번에서 크레딧 소진 상태 [굽기] 뒤 실패 표시 0행
+- 결과: 검증 1회차 `확인 못 함 있음`(내 것 없음, 원본과 다름 없음). `AI_REF=e4d2df6^ sh scripts/check.sh` 0(대조 120/120), 기본 `check.sh`는 원본 `e4d2df6` 사용량 통지가 러스트에 없어 1 → M15. 추가-1 대조 사례 "bake 굽기 실패는 실패 표시"를 OpenAI 400으로. 사람 확인(2026-11-30)
+- 연결 남음: 2번 화면 — 크레딧 소진·429 때 [굽기] 502·`굽기 실패 표시 안 함` 로그·`BAKE_FAIL_YN='Y'` 새 행 0, 충전 뒤 다시 구워짐 (다음 크레딧 소진 때, LJS)
+- 연결 남음: 원본 `app/character/service.py` `_bake_one`·`_draw` 같은 수정 뒤 `migration.md` "알려진 차이" M14 줄 빼기 (nyangmeong-ai에서 /start)
+
+## M15 외부 AI API 사용량 통지 (POST /internal/ai/external-api-calls) — 끝
+- 기능: OpenAI 호출마다 Java에 사용량 통지(SCR-ADM-112), 원본 `e4d2df6`
+- 원본: `nyangmeong-ai` `app/core/usage.py`와 그것을 부르는 곳(character 경로가 통지를 보내는 이유 확인부터)
+- 완료 조건: 명령: 기본 `sh scripts/check.sh`(`AI_REF` 없이) 종료 코드 0 / 화면: 로컬 Java로 굽기·생성 뒤 사용량 행 생김

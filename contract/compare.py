@@ -4,6 +4,7 @@ CASES : 핸들러 본문 전(본문 읽기 → X-Requested-With → 인증 → �
 SCENARIOS : 핸들러까지 가는 요청. 사례마다 가짜 Java·가짜 OpenAI의 답을 정해 주고, 두 서버가 그 가짜들에 보낸 요청도 비교한다
   응답 뒤 작업(생성·굽기)이 있는 사례는 `wait`의 요청이 가짜 Java에 기록되고 기록이 멈출 때까지 기다린 뒤 비교한다.
   굽기 여러 개가 동시에 도는 사례(`unordered`)는 요청 순서가 매번 달라 기록을 정렬해 비교한다
+  사용량 통지(`/internal/ai/external-api-calls`)는 기다리지 않고 보내 순서가 매번 달라 따로 떼어 정렬해 비교한다(`rspnsMs`는 모양만)
 비교: 상태 코드, Content-Type·Set-Cookie·Allow·Location, 본문(timestamp는 모양만 확인, PNG는 크기·화소 해시)
 
 사용: python contract/compare.py [Python 주소] [러스트 주소]
@@ -207,6 +208,7 @@ def bad_form(path, data, regn=b"MYPC0001"):
 SCENARIOS = [
     # bake-hints : OpenAI 비전 -> 첫 줄 정리
     scenario("bake-hints 성공", item_form(HINT), openai={"chat": [chat("- A red cap.\nextra line")]}),
+    scenario("bake-hints 성공 토큰", item_form(HINT), openai={"chat": [chat("a red cap", usage={"prompt_tokens": 100, "completion_tokens": 20})]}),
     scenario("bake-hints 성공 다른 부위·이름", item_form(HINT, regn=b"MYPC0005", name='가방 "큰"'.encode()), openai={"chat": [chat('"a blue bag"')]}),
     scenario("bake-hints 500 두 번", item_form(HINT), openai={"chat": [ERR500, ERR500]}),
     scenario("bake-hints 500 뒤 성공(재시도)", item_form(HINT), openai={"chat": [ERR500, chat("a cap")]}),
@@ -225,6 +227,7 @@ SCENARIOS = [
     scenario("bake-hints 서명만 PNG(열 수 없음)", bad_form(HINT, PNG), openai={"chat": [chat("a cap")]}),
     # pixel-image : OpenAI 이미지 편집 -> cut_item
     scenario("pixel-image 성공", item_form(PIXEL), openai={"images": [drawn(HAT)]}),
+    scenario("pixel-image 성공 토큰", item_form(PIXEL), openai={"images": [drawn(HAT) | {"usage": {"input_tokens": 300, "output_tokens": 50}}]}),
     scenario("pixel-image 500 뒤 성공(재시도)", item_form(PIXEL, regn=b"MYPC0003"), openai={"images": [ERR500, drawn(HAT)]}),
     scenario("pixel-image 500 두 번", item_form(PIXEL), openai={"images": [ERR500, ERR500]}),
     scenario("pixel-image 빈 아이템 그림", item_form(PIXEL), openai={"images": [drawn(fixture("items/empty.png"))]}),
@@ -431,7 +434,8 @@ SCENARIOS += [
         "bake 굽기 실패는 실패 표시",
         bake(),
         java=baked_sheets([]) | {"routes": [bake_items((9, "MYPC0004")), route("GET", r".*/bake-targets", data={"pixelCharSns": [1], "last": True})]},
-        openai={"images": [ERR500] * 4},
+        # 400 : 다시 해도 같은 오류라 실패 표시 (500·429 등은 러스트가 건너뜀, migration.md "알려진 차이")
+        openai={"images": [{"status": 400}] * 4},
     ),
     scenario(
         "bake 시트 파일 없음은 실패 표시",
@@ -461,6 +465,8 @@ def control(base: str, method: str, path: str, body=None):
 
 
 WAIT_SEC = 30
+# 외부 API 사용량 통지(`app/core/usage.py`)
+USAGE_PATH = "/internal/ai/external-api-calls"
 STABLE_SEC = 0.5
 
 
@@ -489,11 +495,16 @@ def run_scenario(base: str, fakes: dict, s: dict) -> dict:
     control(fakes["java"], "POST", "/__script", s["java"])
     control(fakes["openai"], "POST", "/__script", s["openai"])
     res = send(base, s["request"])
-    if s["wait"]:
+    # OpenAI를 부른 사례는 응답 뒤 사용량 통지가 올 수 있어 기록이 멈출 때까지 기다림
+    if s["wait"] or control(fakes["openai"], "GET", "/__log"):
         settle(fakes, s["wait"])
     logs = {key: control(fakes[key], "GET", "/__log") for key in ("java", "openai")}
+    by_json = lambda r: json.dumps(r, sort_keys=True, ensure_ascii=False)
+    # 사용량 통지는 기다리지 않고 보내 다른 Java 요청과 순서가 원본에서도 매번 다름 : 따로 떼어 정렬해 비교
+    logs["usage"] = sorted((r for r in logs["java"] if r["path"] == USAGE_PATH), key=by_json)
+    logs["java"] = [r for r in logs["java"] if r["path"] != USAGE_PATH]
     if s["unordered"]:
-        logs = {key: sorted(log, key=lambda r: json.dumps(r, sort_keys=True, ensure_ascii=False)) for key, log in logs.items()}
+        logs = logs | {key: sorted(logs[key], key=by_json) for key in ("java", "openai")}
     return {"response": res} | logs
 
 
@@ -598,7 +609,7 @@ def main(python: str, rust: str, verbose: bool = False, fakes: dict | None = Non
         if a["response"] != b["response"]:
             print("   응답")
             report(a["response"], b["response"], ("status", "headers", "set-cookie", "body"))
-        for key, label in (("java", "가짜 Java가 받은 요청"), ("openai", "가짜 OpenAI가 받은 요청")):
+        for key, label in (("java", "가짜 Java가 받은 요청"), ("usage", "가짜 Java가 받은 사용량 통지"), ("openai", "가짜 OpenAI가 받은 요청")):
             if a[key] != b[key]:
                 print(f"   {label}: {first_diff(a[key], b[key])}")
     print(f"{total - failed}/{total} 같음")

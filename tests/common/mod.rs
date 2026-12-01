@@ -5,8 +5,9 @@
 #![allow(dead_code)]
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use nyangmeong_character::backend::BackendError;
@@ -17,9 +18,11 @@ use nyangmeong_character::clients::{
 use nyangmeong_character::engine::BakeItem;
 use nyangmeong_character::error::ApiError;
 use nyangmeong_character::pil::{self, Img};
+use nyangmeong_character::queue::BakeQueue;
 use nyangmeong_character::repository::{
     BakeTargetPage, CharacterFailure, CharacterJob, CharacterJobRepository, CharacterSheets,
 };
+use nyangmeong_character::service;
 use tokio::sync::Semaphore;
 
 const FIX: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/image");
@@ -397,6 +400,14 @@ pub struct FakeClient {
     /// 첫 굽기만 맨몸 그대로(빈 레이어)
     pub flaky: HashSet<i64>,
     pub error: AtomicBool,
+    /// 굽기마다 맨몸 그대로(빈 레이어, 검사 실패)
+    pub empty: HashSet<i64>,
+    /// 굽기마다 나중에 다시 하면 될 오류(429 등)를 내는 아이템
+    pub retry_later: HashSet<i64>,
+    /// 첫 굽기만 나중에 다시 하면 될 오류를 내는 아이템
+    pub retry_later_once: HashSet<i64>,
+    /// 굽기마다 나중에 다시 하면 될 오류를 내는 반려동물 종류(캐릭터별로 다르게)
+    pub retry_later_pet: Option<&'static str>,
     /// 굽기에 들어온 아이템 번호(순서대로)
     pub calls: Mutex<Vec<i64>>,
     /// 굽기에 들어온 (맨몸 입력, 아이템 그림)
@@ -419,6 +430,10 @@ impl Default for FakeClient {
             fail: HashSet::new(),
             flaky: HashSet::new(),
             error: AtomicBool::new(false),
+            empty: HashSet::new(),
+            retry_later: HashSet::new(),
+            retry_later_once: HashSet::new(),
+            retry_later_pet: None,
             calls: Mutex::default(),
             received: Mutex::default(),
             gate: None,
@@ -453,14 +468,14 @@ impl CharacterClient for FakeClient {
         self.generate_calls.lock().unwrap().push(request);
         match &self.generated {
             Generated::Ok(character) => Ok(character.clone()),
-            Generated::Fail => Err(CharacterApiError),
+            Generated::Fail => Err(CharacterApiError::FINAL),
         }
     }
 
     async fn bake(
         &self,
         sheet: &[u8],
-        _pet_se_cd: &str,
+        pet_se_cd: &str,
         item: &BakeItem,
         item_image: Option<&[u8]>,
     ) -> Result<Vec<u8>, CharacterApiError> {
@@ -480,19 +495,76 @@ impl CharacterClient for FakeClient {
             (sheet.to_vec(), item_image.map(<[u8]>::to_vec)),
         );
         if self.error.load(Ordering::SeqCst) || self.fail.contains(&item.item_sn) {
-            return Err(CharacterApiError);
+            return Err(CharacterApiError::FINAL);
         }
-        if first && self.flaky.contains(&item.item_sn) {
+        if self.retry_later.contains(&item.item_sn)
+            || (first && self.retry_later_once.contains(&item.item_sn))
+            || self.retry_later_pet == Some(pet_se_cd)
+        {
+            return Err(CharacterApiError::RETRY_LATER);
+        }
+        if self.empty.contains(&item.item_sn) || (first && self.flaky.contains(&item.item_sn)) {
             return Ok(bare().to_vec());
         }
         Ok(worn(&item.regn_cd))
     }
 
     async fn describe_item(&self, _: &[u8], _: &str, _: &str) -> Result<String, CharacterApiError> {
-        Err(CharacterApiError)
+        Err(CharacterApiError::FINAL)
     }
 
     async fn draw_item(&self, _: &[u8], _: &str, _: &str) -> Result<Vec<u8>, CharacterApiError> {
-        Err(CharacterApiError)
+        Err(CharacterApiError::FINAL)
     }
+}
+
+pub const PHOTO: &[u8] = b"\x89PNG\r\n\x1a\n0000000000000000";
+
+pub fn info(sn: i64) -> CharacterJob {
+    CharacterJob {
+        char_crt_job_sn: sn,
+        pet_se_cd: "PETC0002".into(),
+        vrty_nm: Some("코리안숏헤어".into()),
+        colr_nm: Some("고등어".into()),
+        chrc_cn: Some("귀 접힘".into()),
+    }
+}
+
+pub fn app_error(error: ApiError) -> (u16, String) {
+    match error {
+        ApiError::App(app) => (app.http_code, app.code),
+        other => panic!("AppError여야 함: {other:?}"),
+    }
+}
+
+/// 로그 파일에서 `app.character.service` ERROR 줄 중 `prefix`로 시작하는 메시지
+pub fn error_lines(path: &Path, prefix: &str) -> Vec<String> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.split_once(" ERROR app.character.service - "))
+        .map(|(_, message)| message.to_owned())
+        .filter(|message| message.starts_with(prefix))
+        .collect()
+}
+
+/// FN-MYP-010-23 : REGEN 작업 5와 그 원본 사진이 있는 저장소
+pub fn regen_repo() -> FakeRepo {
+    let mut repo = FakeRepo::default();
+    repo.regen_jobs.insert(5, info(5));
+    repo.original_photos.insert(5, Bytes::from_static(PHOTO));
+    repo
+}
+
+/// 작업 5 재생성을 끝까지 돌림
+pub async fn regenerate(client: FakeClient, repo: FakeRepo) -> (Arc<FakeClient>, Arc<FakeRepo>) {
+    let (client, repo) = (Arc::new(client), Arc::new(repo));
+    service::regenerate_and_report(
+        client.clone(),
+        repo.clone(),
+        Arc::new(BakeQueue::default()),
+        5,
+    )
+    .await;
+    (client, repo)
 }
