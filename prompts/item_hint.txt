@@ -4,6 +4,8 @@ Describe only the item itself in ONE short English noun phrase that an artist ca
 - Mention the main colors, pattern, material and shape that make it recognizable.
 - Do not describe the background, a person, a model or the photo style.
 - If the phrase needs the animal, write "dog".
+- If it has a hood, say so and what is on the hood (ears, antlers, a face).
+- For a bag, say what kind of bag it is (backpack, crossbody bag, pouch).
 - At most 150 characters, no period at the end, no quotes.
 
 Examples of the expected style:
@@ -11,6 +13,7 @@ Examples of the expected style:
 - round thin black glasses with clear lenses
 - a red collar with one round golden bell at the front of its neck
 - a quilted red puffer vest with horizontal padded seams
+- a brown reindeer onesie with a hood that has two small antlers
 - a small brown crossbody bag resting on its side with the strap crossing the chest
 
 Answer with the phrase only.

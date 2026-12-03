@@ -2,9 +2,10 @@
 
 ## 지금 하는 것
 
-M15 외부 AI API 사용량 통지 — 끝 (2026-11-30). 캐릭터 OpenAI 호출(눈 판별·시트·굽기·굽기 지시·픽셀 그림)마다 Java `POST /internal/ai/external-api-calls`에 SYSC0017 한 건(`src/usage.rs` ← `app/core/usage.py`, 요청 쿠키로, 기다리지 않음). 대조는 통지만 떼어 정렬·`rspnsMs` 모양만 비교, 기본 `check.sh` 0(122/122). 실제 Java·OpenAI로 bake-hints·pixel-image 통지 행 확인(캐릭터 생성은 굽기 비용으로 생략)
+M16 한벌옷 후드·백팩 정면 — 끝 (2026-12-03). 의상은 후드가 있으면 머리에 쓰고 귀는 밖으로, 가방은 지시 문구에 backpack이 있거나 그림 참고면 강아지 백팩(정면 V자 끈이 앞다리 앞까지), 없으면 크로스백(가방은 그림 오른쪽, 끈은 양 모서리). `src/engine.rs`·`prompts/item_hint.txt` ← 원본 PR #162(fdb0d95). 검증 2회차 통과, 대조 122/122. 시험 굽기는 로컬 시트로 OpenAI 그림 21건(그림은 커밋 안 함)
 
 ## 다음에 할 것
+
 
 - 연결 남음: M14 원본 `_bake_one`·`_draw` 같은 수정, 뒤에 `migration.md` "알려진 차이" M14 줄 빼기 (nyangmeong-ai에서 /start)
 - 연결 남음: M14 2번 화면 — 크레딧 소진·429 때 [굽기] 502·`굽기 실패 표시 안 함` 로그·`BAKE_FAIL_YN='Y'` 새 행 0, 충전 뒤 다시 구워짐 (LJS)
