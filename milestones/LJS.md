@@ -105,3 +105,9 @@
 - 기능: OpenAI 호출마다 Java에 사용량 통지(SCR-ADM-112), 원본 `e4d2df6`
 - 원본: `nyangmeong-ai` `app/core/usage.py`와 그것을 부르는 곳(character 경로가 통지를 보내는 이유 확인부터)
 - 완료 조건: 명령: 기본 `sh scripts/check.sh`(`AI_REF` 없이) 종료 코드 0 / 화면: 로컬 Java로 굽기·생성 뒤 사용량 행 생김
+
+## M16 한벌옷 후드·백팩 정면 (의상 후드는 머리에 씀·백팩은 정면에서도 보임) — 진행
+- 기능: `src/engine.rs` 의상 문장(`WEAR_SLOT_TORSO`)·가방 문장(`REF_WEAR_SLOT_BAG`, 지시 문구 경로 가방 문장), `prompts/item_hint.txt` 예시, (조사 결과에 따라) `src/bake.rs` `item_layer` 가방 끈 유지
+- 원본: `nyangmeong-ai` `app/character/engine.py` `WEAR_SLOT`·`REF_WEAR_SLOT`·`build_wear_prompt`, `app/character/prompts/item_hint.txt`, `app/character/bake.py` `item_layer`
+- 기다리는 것: 원본에 같은 문장 변경(프롬프트 정답 `tests/fixtures/prompts.json`은 원본에서 만듦)
+- 완료 조건: 명령: `sh scripts/check.sh`(`sh scripts/gold.sh prompts`로 다시 만든 정답 통과) / 화면: 후드 한벌옷·백팩 다시 굽기 뒤 정면 합성에서 후드가 머리에, 백팩 끈·가방이 보임

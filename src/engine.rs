@@ -449,21 +449,73 @@ const WEAR_SLOT_HEAD: &str = "ONE {hint} on its head in all four figures, pulled
 the ears are completely hidden under it - no ear sticks out";
 const WEAR_SLOT_FACE: &str = "{hint} on its face in all four figures, over the eyes and resting on the \
 muzzle, the eyes stay visible; in the side view only the near lens shows";
-const WEAR_SLOT_TORSO: &str = "ONE {hint} on its torso in all four figures, wrapping the body while the \
-head, the paws and the tail stay uncovered";
+/// 의상 : 합성에서 의상 레이어가 귀를 지울 수 없어 후드도 귀를 내놓음
+const WEAR_SLOT_TORSO: &str = "ONE {hint} on its torso in all four figures, wrapping the body while the paws and the \
+tail stay uncovered; if the item has a hood, the hood is worn UP on the head like a hat \
+in all four figures - never folded down at the neck, the chest or the back - with both \
+ears sticking out through it and fully visible, and the face stays uncovered; if the \
+item has no hood, the head stays uncovered";
+/// 가방(지시에 backpack이 있을 때) : 백팩은 정면 컷만 합성하므로 정면에서 끈·가방이 보이게, 사람처럼 어깨에 메지 않는 강아지 백팩
+const WEAR_SLOT_BAG: &str = "ONE {hint} in all four figures, worn the way a dog wears a backpack and never like a \
+person: the bag sits ON TOP of the back, covering only the back from behind the \
+shoulders to just before the hips - never the tail - as wide as the body; it is held \
+only by two straps, one on each side - no chest strap, no buckle, no belly strap and no \
+straps over the shoulders like a person's backpack; each strap is ONE continuous band \
+with BOTH ends attached to the bag and nothing else on the leg; in the side views only \
+the bag's narrow side shows as a rounded hump on top of the back - never its front \
+face, flap or pocket; in the side views BOTH parts of the near strap are visible, drawn \
+ON TOP of the fur: a FRONT part that leaves the front end of the bag and runs down \
+along the FRONT edge of the near front leg (the chest side) to the elbow, and a BACK \
+part that runs from the elbow back up along the BACK edge of the same leg (the belly \
+side) to attach to the middle of the bag; the two parts meet under the elbow so the \
+strap frames the front leg like an upside-down U, and no separate ring or small loop \
+sits on the leg; in the front views each strap starts at the bag's end just outside the \
+shoulder and runs DIAGONALLY DOWN and INWARD, drawn ON TOP of the chest fur, all the \
+way down to the front of the front leg just above the paw, without stopping halfway and \
+without a closed end - it disappears between the front legs; the two straps form a V on \
+the chest without touching each other, and they never run along the outer outline of \
+the body, and the bag's two ends peek out a little past the body outline on the left \
+and the right";
+/// 가방 지시에 backpack이 없으면 크로스백 : 백팩 문장과 섞이면 끈 두 개에 가방을 앞에 단 모양이 됨
+const WEAR_SLOT_CROSSBODY: &str = "ONE {hint} in all four figures, worn across the body, always on the SAME side: in the \
+front views the bag hangs on the RIGHT side of the picture, at the front of the body, \
+low beside the chest, big enough to see clearly; its ONE strap is attached to the bag \
+at its two OPPOSITE top corners, with the whole width of the bag between the two \
+attachment points; from the bag's LEFT top corner the strap runs up diagonally across \
+the chest to the shoulder on the LEFT side of the picture, and from the bag's RIGHT top \
+corner a short piece of the strap rises straight out of the bag, up along the right \
+side of the body, and goes over the back out of sight; both pieces are visible in the \
+front views and each one grows directly out of its own corner of the bag - the two \
+pieces never meet, touch or join each other above the bag, and they never form a V like \
+a backpack's two straps; in the side views the bag hangs at the side of the body; it \
+never sits on the back";
 const REF_WEAR_SLOT_NECK: &str = "ONE {hint} around its neck in all four figures: a snug band circling the \
 neck just under the chin, at the same place and the same width in every figure; in the \
 front views its front part (buckle, tag or charm) shows centered under the chin, in the \
 side views it is seen from the side as a band across the neck; it sits on the neck only \
 and never covers the face, the ears or the chest";
-const REF_WEAR_SLOT_BAG: &str = "ONE {hint} worn as a backpack in all four figures: two thin shoulder straps \
-go over the shoulders and the bag lies face-down flat against the back, its underside \
-pressed to the back and its top surface facing away from the body, at the same place \
-and the same size in every figure; in the side views the bag is drawn in PROFILE, seen \
-from its own side as a low dome hugging the line of the back - the viewer must NOT see \
-the bag's top surface as a full round shape; in the front views the straps show on the \
-chest and the bag only peeks out from behind the body; the bag stays below the head and \
-never touches the head or the ears";
+const REF_WEAR_SLOT_BAG: &str = "ONE {hint} worn as a dog backpack in all four figures, the way a dog wears one and \
+never like a person: the bag sits ON TOP of the back, covering only the back from \
+behind the shoulders to just before the hips - never the tail - as wide as the body, at \
+the same place and the same size in every figure; it is held only by two straps, one on \
+each side - no chest strap, no buckle, no belly strap and no straps over the shoulders \
+like a person's backpack; each strap is ONE continuous band with BOTH ends attached to \
+the bag and nothing else on the leg; in the side views the bag is seen from its own \
+narrow side as a rounded hump on top of the back, so only its side panel shows - never \
+its front face, flap, pocket or zipper; in the side views BOTH parts of the near strap \
+are visible, drawn ON TOP of the fur: a FRONT part that leaves the front end of the bag \
+and runs down along the FRONT edge of the near front leg (the chest side) to the elbow, \
+and a BACK part that runs from the elbow back up along the BACK edge of the same leg \
+(the belly side) to attach to the middle of the bag; the two parts meet under the elbow \
+so the strap frames the front leg like an upside-down U, and no separate ring or small \
+loop sits on the leg; in the front views each strap starts at the bag's end just \
+outside the shoulder and runs DIAGONALLY DOWN and INWARD, drawn ON TOP of the chest \
+fur, all the way down to the front of the front leg just above the paw, without \
+stopping halfway and without a closed end - it disappears between the front legs; the \
+two straps form a V on the chest without touching each other, and they never run along \
+the outer outline of the body, and the bag's two ends peek out a little past the body \
+outline on the left and the right; the bag stays below the head and never touches the \
+head or the ears";
 const REF_HEAD: &str = "Two images are given. The FIRST image is the character sheet to edit. The LAST image \
 is only a reference picture of the item to wear: copy how the item looks, never its \
 background, its size on the canvas or its position.";
@@ -741,6 +793,7 @@ fn wear_slot(regn_cd: &str, by_image: bool) -> &'static str {
         ("MYPC0004", _) => WEAR_SLOT_TORSO,
         ("MYPC0003", true) => REF_WEAR_SLOT_NECK,
         ("MYPC0005", true) => REF_WEAR_SLOT_BAG,
+        ("MYPC0005", false) => WEAR_SLOT_BAG,
         _ => "{hint}",
     }
 }
@@ -759,7 +812,13 @@ pub fn build_wear_prompt(species: &str, item: &BakeItem, by_image: bool) -> Stri
         .as_deref()
         .unwrap_or("")
         .replace("dog", species);
-    let wear = fill(wear_slot(&item.regn_cd, false), &[("hint", &hint)]);
+    // 가방 : 지시에 backpack이 없으면 크로스백 (원본 `_wear_slot`)
+    let slot = if item.regn_cd == "MYPC0005" && !hint.to_lowercase().contains("backpack") {
+        WEAR_SLOT_CROSSBODY
+    } else {
+        wear_slot(&item.regn_cd, false)
+    };
+    let wear = fill(slot, &[("hint", &hint)]);
     fill(WEAR_PROMPT, &[("species", species), ("wear", &wear)])
 }
 

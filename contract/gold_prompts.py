@@ -26,6 +26,7 @@ REGISTERED = [
 ]
 HINTS = [
     "a red bandana",
+    "a small navy BACKPACK with a dog patch",
     "a dog-shaped hat for a dog",
     "{eyes} {{braces}} {species}",
     "",
